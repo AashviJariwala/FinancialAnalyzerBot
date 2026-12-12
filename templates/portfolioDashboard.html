@@ -191,25 +191,12 @@
                             </p>
                         </div>
 
-                        <!-- SEARCH & QUICK SORT CONTROLS -->
+                        <!-- SEARCH CONTROL -->
                         <div class="holdings-toolbar">
                             <div class="search-box">
                                 <span class="search-icon">🔍</span>
                                 <input type="text" id="schemeSearch" placeholder="Search by scheme or category..."
                                     oninput="filterTable()">
-                            </div>
-
-                            <div class="sort-pills">
-                                <span class="sort-label">Sort:</span>
-                                <button class="sort-pill active" onclick="applySort('current_value')">
-                                    💎 Largest Holdings
-                                </button>
-                                <button class="sort-pill" onclick="applySort('return_pct')">
-                                    🚀 Top Return %
-                                </button>
-                                <button class="sort-pill" onclick="applySort('portfolio_weight')">
-                                    ⚖️ Weight
-                                </button>
                             </div>
                         </div>
                     </div>
@@ -466,22 +453,6 @@
                         icon.innerText = "↕";
                         th.classList.remove("th-active");
                     }
-                });
-            }
-
-            function applySort(metric) {
-                const pillMap = {
-                    'current_value': 3,
-                    'return_pct': 5,
-                    'portfolio_weight': 6
-                };
-                const colIndex = pillMap[metric] || 3;
-                currentSortCol = colIndex;
-                currentSortAsc = false; // highest first
-                sortTable(colIndex, 'number');
-
-                document.querySelectorAll(".sort-pill").forEach(btn => {
-                    btn.classList.toggle("active", btn.getAttribute("onclick").includes(metric));
                 });
             }
 
