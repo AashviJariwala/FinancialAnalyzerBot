@@ -5,4 +5,5 @@ __pycache__/
 Data/
 uploaded_*.xls
 uploaded_*.xlsx
-.env
+config.bat
+node_modules
