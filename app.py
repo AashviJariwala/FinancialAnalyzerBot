@@ -1,7 +1,3 @@
-import utils.net
-import utils.clients
-import utils.http_session
-import utils.transport
 import utils.session
 import datetime
 import logging
@@ -67,30 +63,17 @@ def enforce_server_boot_lifecycle():
     if client_boot_id is not None and client_boot_id != SERVER_BOOT_ID:
         # Server was restarted! Destroy all previous session data
         session.clear()
-        session["server_boot_id"] = SERVER_BOOT_ID
-    elif client_boot_id is None:
-        # Set only when missing so polling routes don't emit redundant Set-Cookie headers
-        session["server_boot_id"] = SERVER_BOOT_ID
 
-
-@app.after_request
-def add_no_cache_headers(response):
-    """Prevent browsers/proxies from serving stale cached pages or job status JSON."""
-    if not request.path.startswith("/static"):
-        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
-        response.headers["Pragma"] = "no-cache"
-        response.headers["Expires"] = "0"
-    return response
+    # Store the current server boot ID
+    session["server_boot_id"] = SERVER_BOOT_ID
 
 
 @app.context_processor
 def inject_session_lifecycle():
-    file_path = session.get("file_path")
-    is_loaded = bool(file_path and Path(file_path).is_file())
     return {
         "server_boot_id": SERVER_BOOT_ID,
-        "portfolio_id": session.get("portfolio_id", "") if is_loaded else "",
-        "is_portfolio_loaded": is_loaded
+        "portfolio_id": session.get("portfolio_id", ""),
+        "is_portfolio_loaded": bool(session.get("file_path"))
     }
 
 
@@ -550,22 +533,10 @@ def scheme_details(scheme_name=None):
 # This avoids Render's 30-second HTTP proxy timeout.
 # ============================================================
 
-def _prune_old_jobs(max_age_seconds=600):
-    now = datetime.datetime.utcnow().timestamp()
-    expired = [jid for jid, j in list(jobs.items()) if now - j.get("created_at", now) > max_age_seconds]
-    for jid in expired:
-        jobs.pop(jid, None)
-
-
 def _run_job(job_id, client_name):
     """Worker function that runs in a background thread."""
     try:
-        file_path = str(Path(run_server_download(client_name)).resolve())
-        analyzer = load_analyzer(file_path)
-        if analyzer is None:
-            jobs[job_id]["error"] = "Could not parse portfolio data."
-            jobs[job_id]["status"] = "error"
-            return
+        file_path = run_server_download(client_name)
         jobs[job_id]["file_path"] = file_path
         jobs[job_id]["status"] = "done"
     except Exception as e:
@@ -591,18 +562,13 @@ def start_fetch():
             "error": "Please enter client name."
         })
 
-    _prune_old_jobs()
-
     job_id = str(uuid.uuid4())
-    portfolio_id = str(uuid.uuid4())
 
     jobs[job_id] = {
         "status": "pending",
         "client_name": client_name,
-        "portfolio_id": portfolio_id,
         "file_path": None,
-        "error": None,
-        "created_at": datetime.datetime.utcnow().timestamp()
+        "error": None
     }
 
     t = threading.Thread(
@@ -645,30 +611,38 @@ def job_status(job_id):
         })
 
     if status == "error":
-        err_msg = job["error"]
+        # Clean up
         jobs.pop(job_id, None)
         return jsonify({
             "success": False,
-            "error": err_msg
+            "error": job["error"]
         })
 
-    # status == "done" — idempotently store in session with deterministic portfolio_id
+    # status == "done" — load into session
     file_path = job["file_path"]
     client_name = job["client_name"]
-    portfolio_id = job["portfolio_id"]
 
-    session["server_boot_id"] = SERVER_BOOT_ID
-    session["portfolio_id"] = portfolio_id
+    analyzer = load_analyzer(file_path)
+
+    if analyzer is None:
+        jobs.pop(job_id, None)
+        return jsonify({
+            "success": False,
+            "error": "Could not parse portfolio data."
+        })
+
+    session["portfolio_id"] = str(uuid.uuid4())
     session["file_path"] = file_path
     session["client_name"] = client_name
     session["chat_history"] = []
-    session.modified = True
+
+    jobs.pop(job_id, None)
 
     return jsonify({
         "success": True,
         "status": "done",
         "client_name": client_name,
-        "portfolio_id": portfolio_id,
+        "portfolio_id": session["portfolio_id"],
         "message": "Portfolio loaded successfully."
     })
 
