@@ -475,7 +475,18 @@
         // ============================================================
         // CLIENT FETCH / RESET (Matches Advisor Chat in index.html)
         // ============================================================
+        let isFetchingPortfolio = false;
+
+        function setFetchControlsDisabled(disabled) {
+            const btn = document.querySelector("#dashboardHeroEmpty .primary-button");
+            const input = document.getElementById("clientName");
+            if (btn) btn.disabled = disabled;
+            if (input) input.disabled = disabled;
+        }
+
         async function fetchPortfolio() {
+            if (isFetchingPortfolio) return;
+
             const inputEl = document.getElementById("clientName") || document.getElementById("clientNameInput");
             if (!inputEl) return;
             const clientName = inputEl.value.trim();
@@ -485,6 +496,8 @@
                 return;
             }
 
+            isFetchingPortfolio = true;
+            setFetchControlsDisabled(true);
             showStatus("🚀 Starting portfolio fetch… please wait.", "info");
 
             const bodyParams = new URLSearchParams();
@@ -496,6 +509,8 @@
             try {
                 const startRes = await fetch("/start-fetch", {
                     method: "POST",
+                    credentials: "same-origin",
+                    cache: "no-store",
                     headers: {
                         "Content-Type": "application/x-www-form-urlencoded",
                         "Accept": "application/json"
@@ -506,62 +521,78 @@
                 const contentType = startRes.headers.get("content-type") || "";
                 if (!contentType.includes("application/json")) {
                     showStatus("❌ Server returned non-JSON response (" + startRes.status + "). Please check if backend is running.", "error");
+                    isFetchingPortfolio = false;
+                    setFetchControlsDisabled(false);
                     return;
                 }
 
                 const startData = await startRes.json();
                 if (!startData.success) {
                     showStatus("❌ " + startData.error, "error");
+                    isFetchingPortfolio = false;
+                    setFetchControlsDisabled(false);
                     return;
                 }
 
                 job_id = startData.job_id;
             } catch (err) {
                 showStatus("❌ Failed to start fetch: " + err.message, "error");
+                isFetchingPortfolio = false;
+                setFetchControlsDisabled(false);
                 return;
             }
 
-            // Step 2: Poll /job-status/<job_id> every 2 seconds
+            // Step 2: Poll /job-status/<job_id> sequentially (no overlapping polls)
             let elapsed = 0;
-            const pollInterval = setInterval(async () => {
+
+            async function pollStatus() {
                 elapsed += 2;
                 showStatus(`⏳ Logging in & fetching data… (${elapsed}s elapsed)`, "info");
 
                 try {
                     const statusRes = await fetch(`/job-status/${job_id}`, {
+                        credentials: "same-origin",
+                        cache: "no-store",
                         headers: { "Accept": "application/json" }
                     });
 
                     const contentType = statusRes.headers.get("content-type") || "";
                     if (!contentType.includes("application/json")) {
-                        clearInterval(pollInterval);
                         showStatus("❌ Polling error: Server returned non-JSON response (" + statusRes.status + ").", "error");
+                        isFetchingPortfolio = false;
+                        setFetchControlsDisabled(false);
                         return;
                     }
 
                     const statusData = await statusRes.json();
                     if (!statusData.success) {
-                        clearInterval(pollInterval);
                         showStatus("❌ " + statusData.error, "error");
+                        isFetchingPortfolio = false;
+                        setFetchControlsDisabled(false);
                         return;
                     }
 
                     if (statusData.status === "done") {
-                        clearInterval(pollInterval);
                         if (statusData.portfolio_id) {
                             sessionStorage.setItem("folio_active_tab_token", statusData.portfolio_id);
                         }
                         if (window.markSessionActive) window.markSessionActive(statusData.portfolio_id);
                         showStatus("✅ Portfolio loaded successfully! Opening dashboard…", "success");
                         setTimeout(() => {
-                            window.location.reload();
-                        }, 500);
+                            window.location.replace("{{ url_for('portfolio_dashboard') }}");
+                        }, 300);
+                        return;
                     }
+
+                    setTimeout(pollStatus, 2000);
                 } catch (err) {
-                    clearInterval(pollInterval);
                     showStatus("❌ " + err.message, "error");
+                    isFetchingPortfolio = false;
+                    setFetchControlsDisabled(false);
                 }
-            }, 2000);
+            }
+
+            setTimeout(pollStatus, 2000);
         }
 
         function showStatus(message, type) {

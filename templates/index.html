@@ -342,7 +342,10 @@
         ];
 
 
+        let isFetchingPortfolio = false;
+
         async function fetchPortfolio() {
+            if (isFetchingPortfolio) return;
 
             const clientName =
                 document.getElementById(
@@ -360,7 +363,7 @@
                 return;
             }
 
-
+            isFetchingPortfolio = true;
             showStatus(
                 "🚀 Starting portfolio fetch… please wait.",
                 "info"
@@ -381,6 +384,8 @@
                     "/start-fetch",
                     {
                         method: "POST",
+                        credentials: "same-origin",
+                        cache: "no-store",
                         headers: {
                             "Content-Type": "application/x-www-form-urlencoded",
                             "Accept": "application/json"
@@ -392,6 +397,7 @@
                 const contentType = startRes.headers.get("content-type") || "";
                 if (!contentType.includes("application/json")) {
                     showStatus("❌ Server returned non-JSON response (" + startRes.status + "). Please check if backend is running.", "error");
+                    isFetchingPortfolio = false;
                     return;
                 }
 
@@ -399,6 +405,7 @@
 
                 if (!startData.success) {
                     showStatus("❌ " + startData.error, "error");
+                    isFetchingPortfolio = false;
                     return;
                 }
 
@@ -406,16 +413,17 @@
 
             } catch (err) {
                 showStatus("❌ Failed to start fetch: " + err.message, "error");
+                isFetchingPortfolio = false;
                 return;
             }
 
 
             // ------------------------------------------------
-            // Step 2: Poll /job-status/<job_id> every 2 seconds
+            // Step 2: Poll /job-status/<job_id> sequentially
             // ------------------------------------------------
             let elapsed = 0;
 
-            const pollInterval = setInterval(async () => {
+            async function pollStatus() {
 
                 elapsed += 2;
 
@@ -428,27 +436,29 @@
 
                     const statusRes = await fetch(
                         `/job-status/${job_id}`,
-                        { headers: { "Accept": "application/json" } }
+                        {
+                            credentials: "same-origin",
+                            cache: "no-store",
+                            headers: { "Accept": "application/json" }
+                        }
                     );
 
                     const contentType = statusRes.headers.get("content-type") || "";
                     if (!contentType.includes("application/json")) {
-                        clearInterval(pollInterval);
                         showStatus("❌ Polling error: Server returned non-JSON response (" + statusRes.status + ").", "error");
+                        isFetchingPortfolio = false;
                         return;
                     }
 
                     const statusData = await statusRes.json();
 
                     if (!statusData.success) {
-                        clearInterval(pollInterval);
                         showStatus("❌ " + statusData.error, "error");
+                        isFetchingPortfolio = false;
                         return;
                     }
 
                     if (statusData.status === "done") {
-
-                        clearInterval(pollInterval);
 
                         if (statusData.portfolio_id) {
                             sessionStorage.setItem("folio_active_tab_token", statusData.portfolio_id);
@@ -465,19 +475,22 @@
                             .classList
                             .remove("hidden");
 
-                        if (window.markSessionActive) window.markSessionActive();
-
                         await loadPortfolio();
+                        isFetchingPortfolio = false;
+                        return;
                     }
 
-                    // status === "pending" → keep polling
+                    // status === "pending" → keep polling sequentially
+                    setTimeout(pollStatus, 2000);
 
                 } catch (err) {
-                    clearInterval(pollInterval);
                     showStatus("❌ " + err.message, "error");
+                    isFetchingPortfolio = false;
                 }
 
-            }, 2000);
+            }
+
+            setTimeout(pollStatus, 2000);
 
         }
 
